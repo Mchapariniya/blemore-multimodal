@@ -1,0 +1,24 @@
+# Core (fusion, metrics, audio MLP, body transformers)
+numpy>=1.21
+pandas>=1.3
+scikit-learn>=1.0
+torch>=2.0
+tqdm
+scipy
+soundfile
+transformers>=4.36
+decord
+opencv-python
+Pillow
+
+# Face preprocessing (one of; facenet-pytorch is convenient)
+facenet-pytorch>=2.5
+
+# S4D finetuning (install timm/decord per S4D upstream)
+timm>=0.9
+
+# Optional: Gemini embeddings (extract_gemini_embeddings.py)
+google-genai>=1.0
+
+# Development
+# pip install -r requirements.txt

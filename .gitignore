@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.npz
+*.npy
+*.pth
+*.pt
+results/
+logs/
+.DS_Store
+.env
+hf_cache/
+wandb/

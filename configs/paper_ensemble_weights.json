@@ -1,0 +1,37 @@
+{
+  "description": "Average fusion weights from Table III (5-fold CV), FG 2026 BLEMORE paper.",
+  "source": "Paper Table III — optimized encoder weights for 9-encoder and 12-encoder configurations.",
+  "9_encoder": {
+    "models": [
+      "s4d",
+      "audio",
+      "HiCMAE",
+      "WavLM_large",
+      "ImageBind",
+      "CLIP",
+      "DINOv2",
+      "DINOv3",
+      "VideoSwin"
+    ],
+    "weights": [0.094, 0.17, 0.261, 0.156, 0.05, 0.071, 0.041, 0.092, 0.064],
+    "validation_score_reported": 0.268
+  },
+  "12_encoder": {
+    "models": [
+      "s4d",
+      "audio",
+      "gemini",
+      "timesformer",
+      "videomae_body",
+      "HiCMAE",
+      "WavLM_large",
+      "ImageBind",
+      "DINOv3",
+      "VideoSwin"
+    ],
+    "weights": [0.117, 0.111, 0.192, 0.09, 0.11, 0.103, 0.124, 0.079, 0.042, 0.032],
+    "excluded_in_paper_table3": ["CLIP", "DINOv2"],
+    "note": "Table III lists CLIP and DINOv2 as not used (—) in the 12-encoder column. Use these names consistently in fusion_probs/*.npz (see README).",
+    "validation_score_reported": 0.287
+  }
+}
