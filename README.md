@@ -1,165 +1,206 @@
-# BLEMORE multimodal ensemble (FG 2026)
+<p align="center">
+  <strong>Multimodal blended emotion recognition for the BLEMORE Challenge (FG&nbsp;2026)</strong><br/>
+  <sub>Foundation-model embeddings · late fusion · salience-aware evaluation</sub>
+</p>
 
-This repository contains the **research code** accompanying the paper *Foundation Model Embeddings Meet Blended Emotions: A Multimodal Fusion Approach for the BLEMORE Challenge* (FG 2026). It implements the main components described in the paper: **S4D-ViTMoE** (face, soft-label KL training), **layer-selective frozen Wav2Vec2** + MLP, **TimeSformer / VideoMAE** body encoders, **MLPs on organizer baselines** (HiCMAE, WavLM, ImageBind, CLIP, DINOv2, DINOv3, VideoSwin), **Gemini Embedding 2.0** extraction + MLP (via API), and **weighted late fusion** with **α / β** post-processing.
-
-> **After you create the public GitHub repository**, replace the placeholder in the paper’s “Code” line with your actual URL, for example:  
-> `https://github.com/<your-org>/blemore-multimodal`
+<p align="center">
+  <a href="https://github.com/Mchapariniya/blemore-multimodal"><img src="https://img.shields.io/badge/code-GitHub-181717?logo=github" alt="GitHub" /></a>
+  <a href="https://arxiv.org/abs/2601.13225"><img src="https://img.shields.io/badge/arXiv-2601.13225-b31b1b?logo=arxiv&logoColor=white" alt="arXiv" /></a>
+  <a href="https://blemore.tech/"><img src="https://img.shields.io/badge/challenge-BLEMORE%20FG%202026-0366d6" alt="Challenge" /></a>
+  <img src="https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white" alt="Python" />
+</p>
 
 ---
 
-## Repository layout
+## Overview
 
-```text
-published_version/
-  README.md
-  requirements.txt
-  config.py
-  blemore_dataset.py          # Video / face-frame datasets, soft labels
-  blemore_accuracy.py         # ACC_presence, ACC_salience
-  blemore_postprocessing.py    # α/β grid search, probs → submission dict
-  engine_blemore.py            # S4D training loop, KL loss
-  run_blemore_finetuning.py   # Main S4D script (set S4D_PATH)
-  run_blemore_5fold.sh        # SLURM example
-  aggregate_results.py
-  preprocess_blemore_faces.py
-  prepare_blemore_data.py
-  step1_extract_audio.py
-  step2_extract_wav2vec2_features.py
-  step3_aggregate_features.py
-  step4_train_audio_mlp_v2.py
-  step5_summarize_results.py
-  step6_finetune_video_transformer.py   # saves body_val_probs_fold*.npz — rename per model
-  step7_finetune_wav2vec2.py           # optional E2E audio ablation
-  step0_save_val_probs.py
-  step0b_save_test_probs.py
-  step1_late_fusion.py                 # two-modality S4D + audio
-  step3_prepare_test_submission.py
-  train_preextracted_models.py
-  ensemble_fusion.py
-  extract_gemini_embeddings.py
-  pack_gemini_embeddings.py
-  threshold_stability.py
-  configs/paper_ensemble_weights.json
+Official implementation companion to **“Foundation Model Embeddings Meet Blended Emotions: A Multimodal Fusion Approach for the BLEMORE Challenge”** (FG&nbsp;2026).  
+This codebase covers the full multimodal pipeline used in the paper:
+
+| Modality | Approach |
+|----------|----------|
+| **Face** | [S4D](https://github.com/MSA-LMC/S4D) ViT-MoE, KL training on soft blend labels, MTCNN-aligned **160×160** crops |
+| **Audio** | Frozen [Wav2Vec2-large](https://huggingface.co/facebook/wav2vec2-large-robust), layers **6–12**, temporal aggregation + MLP |
+| **Body** | [TimeSformer](https://huggingface.co/facebook/timesformer-base-finetuned-k600) / [VideoMAE](https://huggingface.co/MCG-NJU/videomae-base-finetuned-kinetics), full-frame KL training |
+| **LMM** | [Gemini Embedding 2](https://ai.google.dev/gemini-api/docs/embeddings) (`gemini-embedding-2-preview`), short-clip embeddings + MLP |
+| **Baselines** | MLPs on organizer pre-extracted features (HiCMAE, WavLM, ImageBind, CLIP, DINOv2, DINOv3, VideoSwin) |
+| **Fusion** | Weighted late fusion of softmax probabilities + **α** / **β** thresholding ([challenge protocol](https://blemore.tech/)) |
+
+**Code:** [github.com/Mchapariniya/blemore-multimodal](https://github.com/Mchapariniya/blemore-multimodal)
+
+---
+
+## Table of contents
+
+1. [Results (paper)](#results-paper)  
+2. [System pipeline](#system-pipeline)  
+3. [Repository structure](#repository-structure)  
+4. [Dataset & checkpoints](#dataset--checkpoints)  
+5. [Installation](#installation)  
+6. [Reproduction workflow](#reproduction-workflow)  
+7. [Citation](#citation)  
+8. [License & contact](#license--contact)
+
+---
+
+## Results (paper)
+
+Test-set performance on the BLEMORE benchmark (see paper Tables I–III for full tables):
+
+| Configuration | ACCP | ACCS | Score |
+|---------------|------|------|-------|
+| **12-encoder + Gemini** | **0.391** | **0.168** | **0.279** |
+
+`Score = 0.5 × ACCP + 0.5 × ACCS` (official metric).
+
+---
+
+## System pipeline
+
+```mermaid
+flowchart LR
+  subgraph inputs [Inputs]
+    V[Video]
+    A[Audio WAV]
+    B[Pre-extracted feats]
+  end
+  subgraph enc [Encoders]
+    S4D[S4D-ViTMoE face]
+    W2V[Wav2Vec2 6-12 + MLP]
+    BODY[TimeSformer / VideoMAE]
+    GEM[Gemini emb. + MLP]
+    MLP[Baseline MLPs]
+  end
+  subgraph fuse [Fusion]
+    LF[Weighted late fusion]
+    PP["α / β post-processing"]
+  end
+  V --> S4D
+  V --> BODY
+  V --> GEM
+  A --> W2V
+  B --> MLP
+  S4D --> LF
+  W2V --> LF
+  BODY --> LF
+  GEM --> LF
+  MLP --> LF
+  LF --> PP
+  PP --> OUT[Predictions]
 ```
 
 ---
 
-## What is included vs. excluded
+## Repository structure
 
-| Included (this folder) | Not shipped here (omitted on purpose) |
-|--------------------------|----------------------------------------|
-| S4D finetuning on BLEMORE (`run_blemore_finetuning.py`, KL loss, 5-fold) | Full **S4D** upstream repo — clone separately (see below) |
-| Face crops (`preprocess_blemore_faces.py`) | Internal cluster paths, one-off diagnostics, CREMA-D / AffectNet scripts |
-| Audio: WAV → Wav2Vec2 layers 6–12 → aggregate → MLP | OpenSMILE and other exploratory audio experiments |
-| Body: HuggingFace TimeSformer / VideoMAE finetuning | Older fusion prototypes (`ensemble_fusion2`, etc.) |
-| Pre-extracted baseline MLPs (`train_preextracted_models.py`) | Competition server submission files / private test labels |
-| Multi-model fusion + threshold search (`ensemble_fusion.py`) | Full training logs and checkpoints (too large for git) |
-| Threshold instability analysis (`threshold_stability.py`) | |
+| Path | Role |
+|------|------|
+| `run_blemore_finetuning.py`, `engine_blemore.py`, `blemore_*.py` | S4D training, metrics, α/β search |
+| `preprocess_blemore_faces.py`, `prepare_blemore_data.py` | Face crops & data layout |
+| `step1_extract_audio.py` → `step5_summarize_results.py` | Audio feature extraction & MLP |
+| `step6_finetune_video_transformer.py` | Body encoders (saves `body_val_probs_fold*.npz`; use separate runs/dirs per model) |
+| `step7_finetune_wav2vec2.py` | Optional end-to-end Wav2Vec2 ablation |
+| `train_preextracted_models.py` | MLPs on organizer features |
+| `extract_gemini_embeddings.py`, `pack_gemini_embeddings.py` | Gemini API → `.npz` → MLP |
+| `step0_save_val_probs.py`, `step0b_save_test_probs.py` | Export probabilities for fusion |
+| `ensemble_fusion.py`, `step1_late_fusion.py` | Multi-model / two-model fusion |
+| `threshold_stability.py` | Threshold analysis (e.g. β across folds) |
+| `configs/paper_ensemble_weights.json` | Reference fusion weights (Table III) |
 
-Reproducing the **exact** competition test score (e.g. Score = 0.279) additionally requires the **official test set**, **API access for Gemini**, and **pre-extracted baseline feature files** from the challenge organizers; see **Data & models**.
+**External dependency:** the upstream **[S4D](https://github.com/MSA-LMC/S4D)** repository and its pretrained weights (not vendored here). Clone S4D separately and set `PYTHONPATH` as in `run_blemore_5fold.sh`.
 
 ---
 
-## Data & models
+## Dataset & checkpoints
 
-### BLEMORE dataset
+### BLEMORE data & challenge
 
-- **Paper / challenge**: [BLEMORE](https://arxiv.org/abs/2601.13225) — blended emotions with relative salience.
-- **Training data**: 2,456 clips, **5-fold actor-disjoint CV** (`fold` column in `train_metadata.csv`).
-- Obtain videos and metadata through the **official challenge / Zenodo** channel referenced in the competition materials (see the dataset paper for the persistent link).
+| Resource | Link |
+|----------|------|
+| Dataset paper (arXiv) | [arxiv.org/abs/2601.13225](https://arxiv.org/abs/2601.13225) |
+| Challenge & evaluation | [blemore.tech](https://blemore.tech/) |
+| Zenodo (competition package) | [zenodo.org/records/15096942](https://zenodo.org/records/15096942) |
 
-Expected layout (example):
+Training follows **5-fold actor-disjoint CV** using the `fold` column in `train_metadata.csv` (2,456 train clips; paper setup).
+
+Example local layout:
 
 ```text
 BlEmoRe/
   train_metadata.csv
-  train_videos/          # or part_XX/ trees — use prepare_blemore_data.py if needed
-  pre_extracted_train_data/   # organizer baselines: HiCMAE, WavLM, …
-  pre_extracted_test_data/    # for test-time MLPs (when available)
-  audio_wav/             # produced by step1_extract_audio.py
+  train_videos/
+  pre_extracted_train_data/    # organizer features: HiCMAE, WavLM, …
+  pre_extracted_test_data/     # when available
+  audio_wav/                   # from step1_extract_audio.py
 ```
 
-### S4D pretrained checkpoint
+### S4D pretrained weights
 
-1. Clone **S4D**: `git clone https://github.com/MSA-LMC/S4D.git`
-2. Download **ViT-MoE** pretraining from [HuggingFace S4D](https://huggingface.co/cyinen/S4D), e.g.  
-   `vit_base_voxceleb2+affectnet_100.pt`  
-   Place it under your S4D tree (e.g. `finetune/checkpoints/pretrain/...`).
+1. Clone: [github.com/MSA-LMC/S4D](https://github.com/MSA-LMC/S4D)  
+2. Download ViT-MoE checkpoint, e.g. `vit_base_voxceleb2+affectnet_100.pt`, from  
+   [Hugging Face — cyinen/S4D](https://huggingface.co/cyinen/S4D)
 
-Set `PYTHONPATH` to include `S4D`, `S4D/finetune`, and `S4D/finetune/s4d`, plus this repo root (see `run_blemore_5fold.sh`).
+### Hugging Face models used in scripts
 
-### HuggingFace models (audio / body)
+| Component | Model card |
+|-----------|------------|
+| Wav2Vec2 (frozen) | [facebook/wav2vec2-large-robust](https://huggingface.co/facebook/wav2vec2-large-robust) |
+| TimeSformer (body) | [facebook/timesformer-base-finetuned-k600](https://huggingface.co/facebook/timesformer-base-finetuned-k600) |
+| VideoMAE (body) | [MCG-NJU/videomae-base-finetuned-kinetics](https://huggingface.co/MCG-NJU/videomae-base-finetuned-kinetics) |
 
-- **Wav2Vec2**: `facebook/wav2vec2-large-robust` (frozen, intermediate layers **6–12**).
-- **TimeSformer** (example): `facebook/timesformer-base-finetuned-k600`.
-- **VideoMAE** (example): `MCG-NJU/videomae-base-finetuned-kinetics`.
+### Gemini embeddings
 
-### Gemini Embedding 2.0
-
-- Requires a **Gemini API key** (`GEMINI_API_KEY` or `GOOGLE_API_KEY`).
-- Use `extract_gemini_embeddings.py` with model **`gemini-embedding-2-preview`** (see [Google AI Embeddings docs](https://ai.google.dev/gemini-api/docs/embeddings)).
-- Pack embeddings for training: `pack_gemini_embeddings.py` → `.npz`, then train an MLP with **`step4_train_audio_mlp_v2.py`** (same soft-label KL setup as audio; adjust hidden sizes if needed).
+- API documentation: [ai.google.dev — Embeddings](https://ai.google.dev/gemini-api/docs/embeddings)  
+- Model used in scripts: **`gemini-embedding-2-preview`** (multimodal; see docs for limits)  
+- Environment: `GEMINI_API_KEY` or `GOOGLE_API_KEY`
 
 ---
 
-## Environment
+## Installation
 
 ```bash
 conda create -n blemore python=3.10 -y
 conda activate blemore
 pip install -r requirements.txt
-# Install S4D dependencies from the S4D repository README in addition to the above.
+# Also install dependencies listed in the S4D repository for training.
+
 export S4D_PATH=/path/to/S4D
 export PYTHONPATH="${S4D_PATH}:${S4D_PATH}/finetune:${S4D_PATH}/finetune/s4d:$(pwd):${PYTHONPATH}"
 ```
 
-You also need **ffmpeg** on `PATH` for audio extraction and Gemini clip trimming.
+Install **[ffmpeg](https://ffmpeg.org/)** and ensure it is on `PATH` (audio extraction and short video clips for Gemini).
 
 ---
 
-## End-to-end pipeline (overview)
+## Reproduction workflow
 
-### 1) Face pipeline — S4D-ViTMoE
+### 1. Face — S4D-ViTMoE
 
-1. Optional: `prepare_blemore_data.py` — unify videos under `train_videos/`.
-2. `preprocess_blemore_faces.py` — MTCNN face crops, **160×160**, aligned (matches paper).
-3. `run_blemore_finetuning.py` — 5-fold training, **KL loss** on soft labels, MoE adapters + head trained (see script defaults and paper: e.g. **16 frames**, **sampling_rate 4**, **test_num_segment 2**, **test_num_crop 2** for eval).
-4. `aggregate_results.py` — aggregate CV metrics.
+1. Optional: `prepare_blemore_data.py` — single `train_videos/` tree.  
+2. `preprocess_blemore_faces.py` — MTCNN crops, **160×160**.  
+3. `run_blemore_finetuning.py` — 5-fold KL training (see script flags; paper: e.g. **16 frames**, `sampling_rate` **4**, multi-clip eval).  
+4. `aggregate_results.py` — CV summary.
 
-Paper hyperparameters (see paper Section IV): S4D **100 epochs**, batch **16**, lr **1e-4** cosine; adjust flags if you match the paper exactly (your local `run_blemore_5fold.sh` may differ — align flags with the paper when reproducing Table I).
+### 2. Audio — Wav2Vec2 layers 6–12 + MLP
 
-### 2) Audio — frozen Wav2Vec2 (layers 6–12) + MLP
+1. `step1_extract_audio.py` — 16 kHz mono WAV.  
+2. `step2_extract_wav2vec2_features.py` — layer-averaged features.  
+3. `step3_aggregate_features.py` — use `--n_segments 3` for segment-wise stats.  
+4. `step4_train_audio_mlp_v2.py` — MLP (`mlp_1024`).  
+5. `step5_summarize_results.py`.
 
-1. `step1_extract_audio.py` — **16 kHz** mono WAV from videos.
-2. `step2_extract_wav2vec2_features.py` — frozen Wav2Vec2, **layers 6–12**, per-file `(T, 1024)` `.npy`.
-3. `step3_aggregate_features.py` — temporal stats; use **`--n_segments 3`** for **21504-D** features (paper: 3 segments × 7 stats × 1024).
-4. `step4_train_audio_mlp_v2.py` — MLP **1024 → 512 → 6** (`mlp_1024`), dropout **0.3**, long training + early stopping.
-5. `step5_summarize_results.py` — CV summary.
+### 3. Body — TimeSformer / VideoMAE
 
-Optional ablation: `step7_finetune_wav2vec2.py` — end-to-end Wav2Vec2 finetuning (paper: worse than frozen features on this task).
+`step6_finetune_video_transformer.py` — KL loss, discriminative LRs, early stopping. Use **separate** `--output_dir` per backbone and rename outputs if you need distinct fusion keys (e.g. `timesformer` vs `videomae`).
 
-### 3) Body — TimeSformer / VideoMAE
+### 4. Baselines & Gemini
 
-`step6_finetune_video_transformer.py` — full-frame video, **KL** on soft labels, discriminative LRs (**1e-5** backbone, **1e-3** head), **30 epochs**, early stopping. Saves per-fold probabilities for fusion.
+- `train_preextracted_models.py` — MLPs on each organizer feature folder.  
+- `extract_gemini_embeddings.py` → `pack_gemini_embeddings.py` → train with `step4_train_audio_mlp_v2.py` (adjust dimensions if needed).
 
-### 4) Organizer baselines (pre-extracted features)
+### 5. Fusion
 
-`train_preextracted_models.py` — trains MLPs on each provided feature folder (`.npy` / `.pt` formats as distributed by organizers). Outputs `*_val_probs_fold*.npz` for fusion.
-
-### 5) Save probabilities for fusion
-
-- `step0_save_val_probs.py` — cache **val** probs per fold (S4D / audio modes).
-- `step0b_save_test_probs.py` — **test** probs (e.g. fold ensembles or full-data models).
-
-Naming convention expected by `ensemble_fusion.py` (examples):
-
-- `{model}_val_probs_fold{0..4}.npz`
-- `{model}_test_probs.npz`  
-Special cases: `s4d_*.npz`, `audio_*.npz` (see script headers).
-
-### 6) Late fusion
-
-`ensemble_fusion.py`:
+Cache probabilities with `step0_save_val_probs.py` / `step0b_save_test_probs.py`, then:
 
 ```bash
 python ensemble_fusion.py validate \
@@ -174,39 +215,28 @@ python ensemble_fusion.py submit \
   --output_path submission.json
 ```
 
-Reference **average weights** from the paper (Table III) are in `configs/paper_ensemble_weights.json`. You must use the **same model name order** as your `.npz` files when applying fixed weights.
+Reference weights from the paper: `configs/paper_ensemble_weights.json` (keep **model order** consistent with your `*_val_probs_fold*.npz` names).  
+Two-modality baseline: `step1_late_fusion.py` (S4D + audio).
 
-Two-way **S4D + audio** ablation: `step1_late_fusion.py`.
+### 6. Post-processing
 
-### 7) Post-processing & analysis
-
-- **α (presence)** and **β (salience)** — grid search on validation predictions (`blemore_postprocessing.py`, used across trainers).
-- `threshold_stability.py` — optional analysis of per-fold **β** variation (paper: ~0.05–0.43).
-
----
-
-## Paper-reported results (summary)
-
-| Setting | Test ACCP | Test ACCS | Test Score |
-|---------|-----------|-----------|------------|
-| 12-encoder + Gemini | **0.391** | **0.168** | **0.279** |
-
-Individual encoder CV results and fusion ablations are in **Table I–III** of the paper.
+`blemore_postprocessing.py` implements **α** (presence) and **β** (salience) grid search.  
+`threshold_stability.py` supports analysis of threshold behaviour across folds.
 
 ---
 
 ## Citation
 
-If you use this code, please cite the paper (FG 2026) and the BLEMORE dataset paper. Use the official bibliographic entry from the camera-ready PDF.
+If you use this code, please cite the **camera-ready FG&nbsp;2026 paper** and the **BLEMORE dataset** publication:
+
+- Lachmann et al., *Not all blends are equal: The BLEMORE dataset of blended emotion expressions with relative salience annotations*, [arXiv:2601.13225](https://arxiv.org/abs/2601.13225).
+
+Use the exact BibTeX from your PDF / publisher page when available.
 
 ---
 
-## License
+## License & contact
 
-Code is provided for research reproduction. **Third-party weights** (S4D, Wav2Vec2, TimeSformer, VideoMAE, Gemini, organizer features) remain under their respective licenses. **BLEMORE data** use is governed by the dataset / challenge terms.
+This repository is shared for **research reproduction**. Third-party weights (S4D, Wav2Vec2, transformers, Gemini, challenge features) remain under their respective licenses. **BLEMORE data** use is subject to the [challenge / Zenodo](https://zenodo.org/records/15096942) terms.
 
----
-
-## Contact
-
-Authors: University of Zurich, Department of Computational Linguistics — emails on the paper title page.
+**Authors:** Department of Computational Linguistics, University of Zurich — see author emails on the paper.
